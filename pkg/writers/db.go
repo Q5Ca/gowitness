@@ -16,7 +16,7 @@ var hammingThreshold = 10
 type DbWriter struct {
 	URI           string
 	conn          *gorm.DB
-	mutex         sync.Mutex
+	mutex         sync.RWMutex  // Changed to RWMutex for concurrent reads
 	hammingGroups []islazy.HammingGroup
 }
 
@@ -30,17 +30,15 @@ func NewDbWriter(uri string, debug bool) (*DbWriter, error) {
 	return &DbWriter{
 		URI:           uri,
 		conn:          c,
-		mutex:         sync.Mutex{},
+		mutex:         sync.RWMutex{},
 		hammingGroups: []islazy.HammingGroup{},
 	}, nil
 }
 
 // Write results to the database
 func (dw *DbWriter) Write(result *models.Result) error {
-	dw.mutex.Lock()
-	defer dw.mutex.Unlock()
-
 	// Assign Group ID based on PerceptionHash
+	// (locking is handled inside AssignGroupID)
 	groupID, err := dw.AssignGroupID(result.PerceptionHash)
 	if err == nil {
 		result.PerceptionHashGroupId = groupID
@@ -50,6 +48,7 @@ func (dw *DbWriter) Write(result *models.Result) error {
 		log.Debug("could not get group id for perception hash", "hash", result.PerceptionHash)
 	}
 
+	// MySQL can handle concurrent writes, no mutex needed here
 	return dw.conn.Create(result).Error
 }
 
@@ -61,7 +60,28 @@ func (dw *DbWriter) AssignGroupID(perceptionHashStr string) (uint, error) {
 		return 0, err
 	}
 
-	// Iterate through existing groups to find a match
+	// First, try to find existing group with read lock (allows concurrent reads)
+	dw.mutex.RLock()
+	for _, group := range dw.hammingGroups {
+		dist, err := islazy.HammingDistance(parsedHash, group.Hash)
+		if err != nil {
+			dw.mutex.RUnlock()
+			return 0, err
+		}
+
+		if dist <= hammingThreshold {
+			groupID := group.GroupID
+			dw.mutex.RUnlock()
+			return groupID, nil
+		}
+	}
+	dw.mutex.RUnlock()
+
+	// No matching group found; need to create new group with write lock
+	dw.mutex.Lock()
+	defer dw.mutex.Unlock()
+
+	// Double-check: another thread might have added it while we were waiting for lock
 	for _, group := range dw.hammingGroups {
 		dist, err := islazy.HammingDistance(parsedHash, group.Hash)
 		if err != nil {
@@ -73,7 +93,7 @@ func (dw *DbWriter) AssignGroupID(perceptionHashStr string) (uint, error) {
 		}
 	}
 
-	// No matching group found; create a new group
+	// Still not found, create new group
 	var maxGroupID uint
 	err = dw.conn.Model(&models.Result{}).
 		Select("COALESCE(MAX(perception_hash_group_id), 0)").
