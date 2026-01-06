@@ -16,15 +16,15 @@ const (
 type Result struct {
 	ID uint `json:"id" gorm:"primarykey"`
 
-	URL                   string    `json:"url"`
+	URL                   string    `json:"url" gorm:"index:idx_result_fulltext,class:FULLTEXT"`
 	ProbedAt              time.Time `json:"probed_at"`
-	FinalURL              string    `json:"final_url"`
+	FinalURL              string    `json:"final_url" gorm:"type:longtext;index:idx_result_fulltext,class:FULLTEXT"`
 	ResponseCode          int       `json:"response_code"`
 	ResponseReason        string    `json:"response_reason"`
 	Protocol              string    `json:"protocol"`
 	ContentLength         int64     `json:"content_length"`
 	HTML                  string    `json:"html" gorm:"type:longtext;index:,length:191"`
-	Title                 string    `json:"title" gorm:"index"`
+	Title                 string    `json:"title" gorm:"index;index:idx_result_fulltext,class:FULLTEXT"`
 	PerceptionHash        string    `json:"perception_hash" gorm:"index"`
 	PerceptionHashGroupId uint      `json:"perception_hash_group_id" gorm:"index"`
 	Screenshot            string    `json:"screenshot"`

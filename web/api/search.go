@@ -133,17 +133,30 @@ func (h *ApiHandler) SearchHandler(w http.ResponseWriter, r *http.Request) {
 
 	// process any freetext if there is
 	if freeText != "" {
-		lowerFreeText := fmt.Sprintf("%%%s%%", freeText)
 		var freeTextResults []models.Result
+		isMySQL := h.DB.Dialector.Name() == "mysql"
 
-		if err := h.DB.Model(&models.Result{}).
-			Where("LOWER(url) LIKE ?", lowerFreeText).
-			Or("LOWER(final_url) LIKE ?", lowerFreeText).
-			Or("LOWER(title) LIKE ?", lowerFreeText).
-			Find(&freeTextResults).Error; err != nil {
+		if isMySQL {
+			// Use FULLTEXT search for MySQL
+			if err := h.DB.Model(&models.Result{}).
+				Where("MATCH (url, final_url, title) AGAINST (? IN NATURAL LANGUAGE MODE)", freeText).
+				Find(&freeTextResults).Error; err != nil {
 
-			log.Error("failed to get freetext results", "err", err)
-			return
+				log.Error("failed to get freetext results (fulltext)", "err", err)
+				return
+			}
+		} else {
+			// Fallback to LIKE for other DBs
+			lowerFreeText := fmt.Sprintf("%%%s%%", freeText)
+			if err := h.DB.Model(&models.Result{}).
+				Where("LOWER(url) LIKE ?", lowerFreeText).
+				Or("LOWER(final_url) LIKE ?", lowerFreeText).
+				Or("LOWER(title) LIKE ?", lowerFreeText).
+				Find(&freeTextResults).Error; err != nil {
+
+				log.Error("failed to get freetext results", "err", err)
+				return
+			}
 		}
 
 		searchResults = appendResults(searchResults, resultIDs, freeTextResults, "text")
